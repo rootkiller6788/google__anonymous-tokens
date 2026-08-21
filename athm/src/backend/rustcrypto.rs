@@ -96,6 +96,11 @@ impl AthmBackend for RustCryptoBackend {
     }
 
     fn decode_scalar(input: &[u8]) -> (CtOption<Self::Scalar>, &[u8]) {
+        // Handle short input gracefully rather than slicing past the end, to
+        // match the behavior of the BoringSSL backend.
+        if input.len() < SCALAR_SIZE {
+            return (CtOption::new(Self::Scalar::ZERO, Choice::from(0u8)), input);
+        }
         let bytes = FieldBytes::<NistP256>::try_from(&input[..SCALAR_SIZE]).unwrap();
         (RustCryptoScalar::from_repr(bytes), &input[SCALAR_SIZE..])
     }
@@ -105,6 +110,11 @@ impl AthmBackend for RustCryptoBackend {
     }
 
     fn decode_point(input: &[u8]) -> (CtOption<Self::Point>, &[u8]) {
+        // Handle short input gracefully rather than slicing past the end, to
+        // match the behavior of the BoringSSL backend.
+        if input.len() < POINT_SIZE {
+            return (CtOption::new(Self::Point::IDENTITY, Choice::from(0u8)), input);
+        }
         let bytes =
             elliptic_curve::sec1::CompressedPoint::<NistP256>::try_from(&input[..POINT_SIZE])
                 .unwrap();

@@ -1082,6 +1082,16 @@ pub fn verify_issuance_proof_generic<B: AthmBackend>(
     let big_v = &response.big_v;
     let ts = &response.ts;
 
+    // Guard against a proof whose per-bucket vector lengths don't match the
+    // number of buckets in `params` (e.g. a default-constructed response, or a
+    // response produced under different parameters). Without this check the
+    // indexing below would panic instead of reporting a failed verification.
+    if proof.e_vec.len() != params.n_buckets as usize
+        || proof.a_vec.len() != params.n_buckets as usize
+    {
+        return false;
+    }
+
     let c_vec: Vec<B::Point> = (0..params.n_buckets)
         .map(|i| {
             params.big_h * proof.a_vec[i as usize]
@@ -1881,5 +1891,44 @@ mod tests {
         let params = Params::decode(&params_bytes).unwrap();
         let recovered_metadata = verify_token(&server_private_key, &token, &params).unwrap();
         assert_eq!(recovered_metadata, hidden_metadata);
+    }
+
+    #[test]
+    fn test_verify_issuance_proof_mismatched_buckets() {
+        let params4 = gen_test_params();
+        let params8 = Params::new(8, TEST_DEPLOYMENT_ID.into()).unwrap();
+        let (private_key, public_key, proof) = key_gen(&params4);
+
+        let (_, token_req) = token_request(&public_key, &proof, &params4).unwrap();
+        let response = token_response(
+            &private_key,
+            &public_key,
+            &token_req,
+            2, // valid bucket for params4
+            &params4,
+        )
+        .unwrap();
+
+        // The proof carries 4 per-bucket vectors; verifying it against 8-bucket
+        // params must fail cleanly instead of indexing out of bounds.
+        assert!(!verify_issuance_proof(&public_key, &token_req.big_t, &response, &params8));
+
+        // A default-constructed response (empty proof) must also be rejected
+        // rather than panicking.
+        let default_response = TokenResponse::default();
+        assert!(!verify_issuance_proof(&public_key, &token_req.big_t, &default_response, &params4));
+    }
+
+    #[test]
+    fn test_decode_short_input_does_not_panic() {
+        // Backends must return an invalid CtOption (not panic) when handed a
+        // buffer shorter than the encoded scalar/point size.
+        let (scalar, rest) = DefaultBackend::decode_scalar(&[1u8, 2, 3]);
+        assert!(!bool::from(scalar.is_some()));
+        assert_eq!(rest, &[1u8, 2, 3]);
+
+        let (point, rest) = DefaultBackend::decode_point(&[1u8, 2, 3]);
+        assert!(!bool::from(point.is_some()));
+        assert_eq!(rest, &[1u8, 2, 3]);
     }
 }
